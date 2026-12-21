@@ -106,6 +106,7 @@ swiftc -O \
     "$PROJECT_DIR/Sources/ThemeAndSettings.swift" \
     "$PROJECT_DIR/Sources/WeatherService.swift" \
     "$PROJECT_DIR/Sources/CalendarEventService.swift" \
+    "$PROJECT_DIR/Sources/LarkCalendarService.swift" \
     "$PROJECT_DIR/Sources/CalendarPopoverView.swift" \
     "$PROJECT_DIR/Sources/SettingsView.swift" \
     "$PROJECT_DIR/Sources/AppDelegate.swift" \

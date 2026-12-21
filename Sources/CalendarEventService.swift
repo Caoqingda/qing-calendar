@@ -12,14 +12,57 @@ struct CalendarEventItem: Identifiable, Hashable {
     let calendarID: String
     let calendarTitle: String
     let colorHex: UInt32
+    let appLink: String?
+    let organizer: String?
+    let isLark: Bool
+
+    init(
+        id: String,
+        title: String,
+        startDate: Date,
+        endDate: Date,
+        isAllDay: Bool,
+        calendarID: String,
+        calendarTitle: String,
+        colorHex: UInt32,
+        appLink: String? = nil,
+        organizer: String? = nil,
+        isLark: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.startDate = startDate
+        self.endDate = endDate
+        self.isAllDay = isAllDay
+        self.calendarID = calendarID
+        self.calendarTitle = calendarTitle
+        self.colorHex = colorHex
+        self.appLink = appLink
+        self.organizer = organizer
+        self.isLark = isLark
+    }
+
+    private static let hhmmFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
 
     var color: Color { Color(hex: colorHex) }
 
     var timeLabel: String {
         if isAllDay { return "全天" }
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f.string(from: startDate)
+        return Self.hhmmFormatter.string(from: startDate)
+    }
+
+    var timeRangeLabel: String {
+        if isAllDay { return "全天" }
+        let startStr = Self.hhmmFormatter.string(from: startDate)
+        let endStr = Self.hhmmFormatter.string(from: endDate)
+        if endDate > startDate && endStr != startStr {
+            return "\(startStr)-\(endStr)"
+        }
+        return startStr
     }
 }
 

@@ -6,6 +6,7 @@ struct CalendarPopoverView: View {
     @ObservedObject var weather = WeatherService.shared
     @ObservedObject var holidaySync = HolidaySyncService.shared
     @ObservedObject var eventService = CalendarEventService.shared
+    @ObservedObject var larkService = LarkCalendarService.shared
 
     @State private var displayYear: Int
     @State private var displayMonth: Int
@@ -67,7 +68,25 @@ struct CalendarPopoverView: View {
     }
 
     private var totalHeight: CGFloat {
-        settings.showSystemEvents ? 448 : 394
+        settings.hasAgendaStrip ? 474 : 394
+    }
+
+    private func mergedEvents(forDayKey key: String) -> [CalendarEventItem] {
+        var combined: [CalendarEventItem] = []
+        if settings.showSystemEvents && eventService.isAuthorized {
+            combined.append(contentsOf: eventService.events(forDayKey: key))
+        }
+        if settings.showLarkEvents {
+            combined.append(contentsOf: larkService.events(forDayKey: key))
+        }
+        if combined.count > 1 {
+            combined.sort { a, b in
+                if a.isAllDay != b.isAllDay { return a.isAllDay }
+                if a.startDate != b.startDate { return a.startDate < b.startDate }
+                return a.title < b.title
+            }
+        }
+        return combined
     }
 
     private var weekdayHeaders: [String] {
@@ -124,6 +143,9 @@ struct CalendarPopoverView: View {
         .background(Color(NSColor.windowBackgroundColor))
         .onAppear {
             eventService.loadEvents(year: displayYear, month: displayMonth)
+            if settings.showLarkEvents {
+                larkService.loadEvents(year: displayYear, month: displayMonth)
+            }
         }
         .onReceive(clockTimer) { tick in
             now = tick
@@ -134,9 +156,20 @@ struct CalendarPopoverView: View {
         .onChange(of: displayYear) { _, newYear in
             holidaySync.ensureYearSynced(newYear)
             eventService.loadEvents(year: newYear, month: displayMonth)
+            if settings.showLarkEvents {
+                larkService.loadEvents(year: newYear, month: displayMonth)
+            }
         }
         .onChange(of: displayMonth) { _, newMonth in
             eventService.loadEvents(year: displayYear, month: newMonth)
+            if settings.showLarkEvents {
+                larkService.loadEvents(year: displayYear, month: newMonth)
+            }
+        }
+        .onChange(of: settings.showLarkEvents) { _, enabled in
+            if enabled {
+                larkService.loadEvents(year: displayYear, month: displayMonth, force: true)
+            }
         }
     }
 
@@ -316,13 +349,13 @@ struct CalendarPopoverView: View {
 
             Spacer(minLength: 3)
 
-            // Compact Agenda Strip (System / QQ / Exchange Calendar Events)
-            if settings.showSystemEvents {
+            // Compact Agenda Strip (Feishu / System Calendar Events)
+            if settings.hasAgendaStrip {
                 Divider()
                     .opacity(0.4)
                 agendaStrip
                     .padding(.horizontal, 12)
-                    .frame(height: 52)
+                    .frame(height: 78)
             }
 
             Divider()
@@ -519,8 +552,8 @@ struct CalendarPopoverView: View {
                         .minimumScaleFactor(0.75)
 
                     // Tiny colored event dots when day has calendar events
-                    if settings.showSystemEvents && eventService.isAuthorized {
-                        let evs = eventService.events(forDayKey: day.id)
+                    if settings.hasAgendaStrip {
+                        let evs = mergedEvents(forDayKey: day.id)
                         if !evs.isEmpty {
                             HStack(spacing: 2.5) {
                                 ForEach(Array(evs.prefix(3).enumerated()), id: \.offset) { _, ev in
@@ -1063,10 +1096,10 @@ struct CalendarPopoverView: View {
     // MARK: - Compact Agenda Strip & Quick Add Event
 
     private var agendaStrip: some View {
-        let dayEvents = eventService.events(forDayKey: selectedInfo.id)
+        let dayEvents = mergedEvents(forDayKey: selectedInfo.id)
 
         return HStack(spacing: 8) {
-            if !eventService.isAuthorized {
+            if !settings.showLarkEvents && settings.showSystemEvents && !eventService.isAuthorized {
                 Image(systemName: "calendar.badge.clock")
                     .font(.system(size: 13))
                     .foregroundColor(settings.theme.accentTextColor)
@@ -1083,36 +1116,108 @@ struct CalendarPopoverView: View {
                 .tint(settings.theme.primaryColor)
                 .controlSize(.small)
             } else if dayEvents.isEmpty {
-                Image(systemName: "calendar")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary.opacity(0.65))
-                Text("\(selectedInfo.month)月\(selectedInfo.day)日 暂无日程")
-                    .font(.system(size: 11.5))
-                    .foregroundColor(.secondary)
+                if settings.showLarkEvents && larkService.isSyncing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.75)
+                    Text("正在同步飞书日程...")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                } else if settings.showLarkEvents, let err = larkService.lastError, !settings.showSystemEvents {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.orange)
+                    Text(err)
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                } else {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary.opacity(0.65))
+                    Text("\(selectedInfo.month)月\(selectedInfo.day)日 暂无日程")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                }
                 Spacer()
-                quickAddButton
+                agendaActionButtons
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 3.5) {
                         ForEach(dayEvents) { ev in
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(ev.color)
-                                    .frame(width: 6, height: 6)
-                                Text(ev.timeLabel)
-                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                    .foregroundColor(.secondary)
-                                    .frame(width: 34, alignment: .leading)
-                                Text(ev.title)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundColor(.primary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 2)
-                            }
+                            agendaEventRow(ev)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 5)
                 }
+                agendaActionButtons
+            }
+        }
+    }
+
+    private func agendaEventRow(_ ev: CalendarEventItem) -> some View {
+        let tooltip: String = {
+            var parts = ["\(ev.timeRangeLabel) \(ev.title)"]
+            if let org = ev.organizer, !org.isEmpty {
+                parts.append("组织者：\(org)")
+            }
+            if ev.isLark, ev.appLink != nil {
+                parts.append("点击在飞书中查看")
+            }
+            return parts.joined(separator: " · ")
+        }()
+
+        return Button(action: {
+            if let link = ev.appLink, let url = URL(string: link) {
+                NSWorkspace.shared.open(url)
+            }
+        }) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(ev.color)
+                    .frame(width: 5.5, height: 5.5)
+                Text(ev.timeRangeLabel)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .frame(width: 72, alignment: .leading)
+                Text(ev.title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 2)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(tooltip)
+    }
+
+    private var agendaActionButtons: some View {
+        VStack(spacing: 4) {
+            if settings.showLarkEvents {
+                Button(action: {
+                    larkService.loadEvents(year: displayYear, month: displayMonth, force: true)
+                    showToast("正在刷新飞书日程")
+                }) {
+                    if larkService.isSyncing {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.65)
+                            .frame(width: 22, height: 22)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 22, height: 22)
+                            .background(Color.primary.opacity(0.06))
+                            .clipShape(Circle())
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("刷新飞书日程")
+            }
+            if settings.showSystemEvents && eventService.isAuthorized {
                 quickAddButton
             }
         }
