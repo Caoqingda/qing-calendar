@@ -47,17 +47,18 @@ struct SettingsView: View {
 
                 HStack {
                     Spacer()
-                    HStack(spacing: 5) {
+                    HStack(spacing: 3) {
                         if settings.showMenuBarIcon {
                             Image(systemName: "calendar")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: 11, weight: .medium))
                         }
                         Text(previewMenuBarTitle())
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 12, weight: .regular))
+                            .kerning(-0.3)
                             .monospacedDigit()
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
                     .background(Color.primary.opacity(0.08))
                     .clipShape(RoundedRectangle(cornerRadius: 7))
                     Spacer()
@@ -402,6 +403,6 @@ struct SettingsView: View {
         if parts.isEmpty && !settings.showMenuBarIcon {
             return "\(info.month)月\(info.day)日"
         }
-        return parts.joined(separator: " ")
+        return parts.joined(separator: "\u{2009}")
     }
 }

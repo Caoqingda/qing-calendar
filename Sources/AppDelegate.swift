@@ -18,6 +18,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let weather = WeatherService.shared
     private let holidaySync = HolidaySyncService.shared
     private let eventService = CalendarEventService.shared
+    private let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+    private var lastStatusSignature: String = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -103,9 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             parts.append(info.shortWeekdayChinese)
         }
         if settings.showMenuBarTime {
-            let f = DateFormatter()
-            f.dateFormat = "HH:mm"
-            parts.append(f.string(from: now))
+            parts.append(timeFormatter.string(from: now))
         }
         if settings.showMenuBarLunar {
             parts.append(info.fullLunarString)
@@ -115,12 +119,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         let showIcon = settings.showMenuBarIcon || parts.isEmpty
+        // Use thin space (\u{2009}) between segments for compact, notch-friendly menu bar width
+        let titleText = parts.joined(separator: "\u{2009}")
+        let signature = "\(showIcon)|\(titleText)"
+        if signature == lastStatusSignature {
+            return
+        }
+        lastStatusSignature = signature
+
         let desiredPos: NSControl.ImagePosition = showIcon ? (parts.isEmpty ? .imageOnly : .imageLeading) : .noImage
+        var iconWidth: CGFloat = 0
         if showIcon {
-            if button.image == nil {
-                let img = NSImage(systemSymbolName: "calendar", accessibilityDescription: "轻万年历")
-                img?.isTemplate = true
+            let symConfig = NSImage.SymbolConfiguration(pointSize: parts.isEmpty ? 13 : 11, weight: .medium)
+            if let img = NSImage(systemSymbolName: "calendar", accessibilityDescription: "轻万年历")?.withSymbolConfiguration(symConfig) {
+                img.isTemplate = true
                 button.image = img
+                iconWidth = img.size.width
             }
         } else if button.image != nil {
             button.image = nil
@@ -130,13 +144,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         button.contentTintColor = nil
 
-        let titleText = parts.joined(separator: " ")
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
-        if button.font != font {
-            button.font = font
+        if parts.isEmpty {
+            button.attributedTitle = NSAttributedString(string: "")
+            let iconOnlyLength = max(20, ceil(iconWidth) + 4)
+            if abs(statusItem.length - iconOnlyLength) > 0.5 {
+                statusItem.length = iconOnlyLength
+            }
+            return
         }
-        if button.title != titleText {
-            button.title = titleText
+
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .kern: -0.3
+        ]
+        let attrTitle = NSAttributedString(string: titleText, attributes: attrs)
+        button.attributedTitle = attrTitle
+
+        // macOS ControlCenter already adds ~16pt horizontal outer padding around statusItem.length,
+        // so keep statusItem.length tight to the actual icon + text width to avoid bloated gaps.
+        let textWidth = ceil(attrTitle.size().width)
+        let iconGap: CGFloat = showIcon ? (ceil(iconWidth) + 3) : 0
+        let compactLength = iconGap + textWidth
+        if abs(statusItem.length - compactLength) > 0.5 {
+            statusItem.length = compactLength
         }
     }
 
