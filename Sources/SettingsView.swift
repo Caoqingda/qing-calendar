@@ -50,11 +50,10 @@ struct SettingsView: View {
                     HStack(spacing: 3) {
                         if settings.showMenuBarIcon {
                             Image(systemName: "calendar")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.system(size: 13, weight: .regular))
                         }
                         Text(previewMenuBarTitle())
-                            .font(.system(size: 12, weight: .regular))
-                            .kerning(-0.3)
+                            .font(.system(size: 13, weight: .regular))
                             .monospacedDigit()
                     }
                     .padding(.horizontal, 8)
@@ -403,6 +402,6 @@ struct SettingsView: View {
         if parts.isEmpty && !settings.showMenuBarIcon {
             return "\(info.month)月\(info.day)日"
         }
-        return parts.joined(separator: "\u{2009}")
+        return parts.joined(separator: "\u{200A}")
     }
 }

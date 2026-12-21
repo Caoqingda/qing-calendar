@@ -119,8 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         let showIcon = settings.showMenuBarIcon || parts.isEmpty
-        // Use thin space (\u{2009}) between segments for compact, notch-friendly menu bar width
-        let titleText = parts.joined(separator: "\u{2009}")
+        // Use hair space (\u{200A}) between segments to keep spacing tight without shrinking font size
+        let titleText = parts.joined(separator: "\u{200A}")
         let signature = "\(showIcon)|\(titleText)"
         if signature == lastStatusSignature {
             return
@@ -130,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let desiredPos: NSControl.ImagePosition = showIcon ? (parts.isEmpty ? .imageOnly : .imageLeading) : .noImage
         var iconWidth: CGFloat = 0
         if showIcon {
-            let symConfig = NSImage.SymbolConfiguration(pointSize: parts.isEmpty ? 13 : 11, weight: .medium)
+            let symConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
             if let img = NSImage(systemSymbolName: "calendar", accessibilityDescription: "轻万年历")?.withSymbolConfiguration(symConfig) {
                 img.isTemplate = true
                 button.image = img
@@ -146,25 +146,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         if parts.isEmpty {
             button.attributedTitle = NSAttributedString(string: "")
-            let iconOnlyLength = max(20, ceil(iconWidth) + 4)
+            let iconOnlyLength = max(22, ceil(iconWidth) + 4)
             if abs(statusItem.length - iconOnlyLength) > 0.5 {
                 statusItem.length = iconOnlyLength
             }
             return
         }
 
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .kern: -0.3
+            .font: font
         ]
         let attrTitle = NSAttributedString(string: titleText, attributes: attrs)
         button.attributedTitle = attrTitle
 
         // macOS ControlCenter already adds ~16pt horizontal outer padding around statusItem.length,
-        // so keep statusItem.length tight to the actual icon + text width to avoid bloated gaps.
+        // so keep statusItem.length tight to the actual icon + text width to minimize outer gaps.
         let textWidth = ceil(attrTitle.size().width)
-        let iconGap: CGFloat = showIcon ? (ceil(iconWidth) + 3) : 0
+        let iconGap: CGFloat = showIcon ? (ceil(iconWidth) + 2) : 0
         let compactLength = iconGap + textWidth
         if abs(statusItem.length - compactLength) > 0.5 {
             statusItem.length = compactLength
