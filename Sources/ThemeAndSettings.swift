@@ -133,18 +133,11 @@ final class AppSettings: ObservableObject {
     @Published var showSystemEvents: Bool {
         didSet { defaults.set(showSystemEvents, forKey: "showSystemEvents") }
     }
-    @Published var showLarkEvents: Bool {
-        didSet { defaults.set(showLarkEvents, forKey: "showLarkEvents") }
-    }
     @Published var hiddenCalendarIDs: [String] {
         didSet { defaults.set(hiddenCalendarIDs, forKey: "hiddenCalendarIDs") }
     }
     @Published var defaultEventCalendarID: String {
         didSet { defaults.set(defaultEventCalendarID, forKey: "defaultEventCalendarID") }
-    }
-
-    var hasAgendaStrip: Bool {
-        showSystemEvents || showLarkEvents
     }
 
     private init() {
@@ -171,7 +164,6 @@ final class AppSettings: ObservableObject {
             self.launchAtLogin = Self.isLaunchAgentInstalled()
         }
         self.showSystemEvents = defaults.object(forKey: "showSystemEvents") as? Bool ?? true
-        self.showLarkEvents = defaults.object(forKey: "showLarkEvents") as? Bool ?? false
         self.hiddenCalendarIDs = defaults.stringArray(forKey: "hiddenCalendarIDs") ?? []
         self.defaultEventCalendarID = defaults.string(forKey: "defaultEventCalendarID") ?? ""
     }

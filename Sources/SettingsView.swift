@@ -6,7 +6,6 @@ struct SettingsView: View {
     @ObservedObject var weather = WeatherService.shared
     @ObservedObject var holidaySync = HolidaySyncService.shared
     @ObservedObject var eventService = CalendarEventService.shared
-    @ObservedObject var larkService = LarkCalendarService.shared
     @State private var cityDraft: String = AppSettings.shared.weatherCity
 
     let onQuit: () -> Void
@@ -199,52 +198,10 @@ struct SettingsView: View {
         .padding(.top, 6)
     }
 
-    // MARK: - Tab 3: Calendar Sync (Feishu lark-cli / EventKit / QQ CalDAV / Exchange)
+    // MARK: - Tab 3: Calendar Sync (EventKit / QQ CalDAV / Exchange)
 
     private var calendarSyncTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Feishu / Lark Read-Only Agenda via local lark-cli
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle("显示飞书日历日程（只读，通过本机 lark-cli）", isOn: $settings.showLarkEvents)
-                    .toggleStyle(.checkbox)
-
-                HStack(spacing: 8) {
-                    if let err = larkService.lastError, settings.showLarkEvents {
-                        Label(err, systemImage: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11.5))
-                            .foregroundColor(.orange)
-                            .lineLimit(1)
-                    } else if larkService.isAvailable {
-                        let statusText: String = {
-                            if larkService.isSyncing { return "正在同步飞书日程..." }
-                            if let synced = larkService.lastSyncedAt {
-                                let f = DateFormatter()
-                                f.dateFormat = "HH:mm"
-                                return "已检测到 lark-cli（最近同步 \(f.string(from: synced))）"
-                            }
-                            return "已检测到本机 lark-cli，开启即可只读同步"
-                        }()
-                        Label(statusText, systemImage: "checkmark.circle.fill")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundColor(.green)
-                    } else {
-                        Label("未检测到本机 lark-cli（需先安装并登录）", systemImage: "info.circle")
-                            .font(.system(size: 11.5))
-                            .foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    if settings.showLarkEvents {
-                        Button(larkService.isSyncing ? "同步中..." : "刷新飞书") {
-                            larkService.forceRefresh()
-                        }
-                        .disabled(larkService.isSyncing)
-                        .controlSize(.small)
-                    }
-                }
-            }
-
-            Divider()
-
+        VStack(alignment: .leading, spacing: 12) {
             Toggle("在日历弹窗中显示系统日程（含已绑定的 QQ / Exchange 日历）", isOn: $settings.showSystemEvents)
                 .toggleStyle(.checkbox)
 

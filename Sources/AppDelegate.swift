@@ -18,7 +18,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let weather = WeatherService.shared
     private let holidaySync = HolidaySyncService.shared
     private let eventService = CalendarEventService.shared
-    private let larkService = LarkCalendarService.shared
     private let timeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
@@ -33,16 +32,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         observeSettings()
         registerGlobalHotKey()
         eventService.requestAccessIfNeeded()
-        if settings.showLarkEvents {
-            larkService.refreshIfStale()
-        }
     }
 
     private func setupPopover() {
         popover = NSPopover()
         popover.contentSize = NSSize(
             width: settings.showWeekNumbers ? 544 : 520,
-            height: settings.hasAgendaStrip ? 474 : 394
+            height: settings.showSystemEvents ? 448 : 394
         )
         popover.animates = true
         popover.delegate = self
@@ -94,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func syncPopoverBehavior() {
         popover.behavior = settings.pinPopover ? .applicationDefined : .transient
         let targetWidth: CGFloat = settings.showWeekNumbers ? 544 : 520
-        let targetHeight: CGFloat = settings.hasAgendaStrip ? 474 : 394
+        let targetHeight: CGFloat = settings.showSystemEvents ? 448 : 394
         if popover.contentSize.width != targetWidth || popover.contentSize.height != targetHeight {
             popover.contentSize = NSSize(width: targetWidth, height: targetHeight)
         }
@@ -195,9 +191,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 return
             }
             NotificationCenter.default.post(name: .qingCalendarJumpToToday, object: nil)
-            if settings.showLarkEvents {
-                larkService.refreshIfStale()
-            }
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
             popover.contentViewController?.view.window?.makeKey()
