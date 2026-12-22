@@ -3,6 +3,40 @@ import SwiftUI
 import Combine
 import Carbon.HIToolbox
 
+final class StatusHoverTrackerView: NSView {
+    var onMouseEntered: (() -> Void)?
+    var onMouseExited: (() -> Void)?
+    private var trackingArea: NSTrackingArea?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // Let all left/right clicks pass straight through to NSStatusBarButton
+        return nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onMouseEntered?()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onMouseExited?()
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
@@ -12,6 +46,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandlerRef: EventHandlerRef?
     private var outsideClickMonitor: Any?
+    private var globalMouseMoveMonitor: Any?
+    private var hoverOpenWorkItem: DispatchWorkItem?
+    private var hoverWatchTimer: Timer?
+    private var mouseOutsideSince: TimeInterval?
+    private var isMouseOverStatusButton: Bool = false
+    private var hoverAutoCloseArmed: Bool = false
+    private var lastHoverOpenedAt: TimeInterval = 0
+    private var suppressHoverUntilExit: Bool = false
+    private var isContextMenuOpen: Bool = false
     private var lastAutoClosedAt: TimeInterval = 0
 
     private let settings = AppSettings.shared
@@ -42,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         )
         popover.animates = true
         popover.delegate = self
-        popover.behavior = settings.pinPopover ? .applicationDefined : .transient
+        popover.behavior = .applicationDefined
 
         let rootView = CalendarPopoverView(
             onOpenSettings: { [weak self] in self?.openSettings() },
@@ -58,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.target = self
         button.action = #selector(handleStatusItemClick(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        installStatusHoverTracker(on: button)
+        startGlobalMouseMoveMonitor()
         updateStatusItemDisplay()
 
         statusTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -88,7 +133,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func syncPopoverBehavior() {
-        popover.behavior = settings.pinPopover ? .applicationDefined : .transient
+        popover.behavior = .applicationDefined
+        if settings.pinPopover {
+            mouseOutsideSince = nil
+        }
         let targetWidth: CGFloat = settings.showWeekNumbers ? 544 : 520
         let targetHeight: CGFloat = settings.showSystemEvents ? 448 : 394
         if popover.contentSize.width != targetWidth || popover.contentSize.height != targetHeight {
@@ -171,30 +219,219 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func handleStatusItemClick(_ sender: NSStatusBarButton) {
+        cancelPendingHoverOpen()
         guard let event = NSApp.currentEvent else {
-            togglePopover()
+            togglePopover(fromStatusButtonClick: true)
             return
         }
         if event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
             showContextMenu()
         } else {
-            togglePopover()
+            togglePopover(fromStatusButtonClick: true)
         }
     }
 
-    func togglePopover() {
-        guard let button = statusItem?.button else { return }
+    func togglePopover(fromStatusButtonClick: Bool = false) {
+        guard statusItem?.button != nil else { return }
         if popover.isShown {
+            // If popover just opened via hover moments before the user clicked the status item,
+            // keep it open and promote it to focused click-opened mode instead of snapping shut.
+            if fromStatusButtonClick,
+               hoverAutoCloseArmed,
+               Date().timeIntervalSinceReferenceDate - lastHoverOpenedAt < 0.55 {
+                hoverAutoCloseArmed = false
+                mouseOutsideSince = nil
+                NSApp.activate(ignoringOtherApps: true)
+                popover.contentViewController?.view.window?.makeKey()
+                return
+            }
+            if fromStatusButtonClick {
+                suppressHoverUntilExit = true
+            }
             popover.performClose(nil)
         } else {
             if Date().timeIntervalSinceReferenceDate - lastAutoClosedAt < 0.22 {
                 return
             }
-            NotificationCenter.default.post(name: .qingCalendarJumpToToday, object: nil)
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            openPopover(byHover: false)
+        }
+    }
+
+    private func openPopover(byHover: Bool) {
+        guard let button = statusItem?.button, !popover.isShown else { return }
+        NotificationCenter.default.post(name: .qingCalendarJumpToToday, object: nil)
+        hoverAutoCloseArmed = byHover
+        mouseOutsideSince = nil
+        if byHover {
+            lastHoverOpenedAt = Date().timeIntervalSinceReferenceDate
+        }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if !byHover {
             NSApp.activate(ignoringOtherApps: true)
             popover.contentViewController?.view.window?.makeKey()
         }
+    }
+
+    // MARK: - Hover-to-Open & Hover-Out-to-Close
+
+    private func installStatusHoverTracker(on button: NSStatusBarButton) {
+        let tracker = StatusHoverTrackerView(frame: button.bounds)
+        tracker.autoresizingMask = [.width, .height]
+        tracker.onMouseEntered = { [weak self] in
+            self?.handleStatusButtonMouseEntered()
+        }
+        tracker.onMouseExited = { [weak self] in
+            self?.handleStatusButtonMouseExited()
+        }
+        button.addSubview(tracker)
+    }
+
+    private func startGlobalMouseMoveMonitor() {
+        stopGlobalMouseMoveMonitor()
+        globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
+            guard let self, self.settings.hoverToOpen else { return }
+            let loc = NSEvent.mouseLocation
+            // Fast-path rejection: ignore moves far below any menu bar when popover is closed
+            if !self.popover.isShown {
+                let nearTopBar = NSScreen.screens.contains { loc.y >= $0.frame.maxY - 42 }
+                if !nearTopBar {
+                    if self.isMouseOverStatusButton {
+                        self.handleStatusButtonMouseExited()
+                    }
+                    return
+                }
+            }
+            if let btnRect = self.statusButtonScreenRect(), btnRect.contains(loc) {
+                if !self.isMouseOverStatusButton {
+                    self.handleStatusButtonMouseEntered()
+                }
+            } else if self.isMouseOverStatusButton {
+                self.handleStatusButtonMouseExited()
+            }
+        }
+    }
+
+    private func stopGlobalMouseMoveMonitor() {
+        if let monitor = globalMouseMoveMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMouseMoveMonitor = nil
+        }
+    }
+
+    private func handleStatusButtonMouseEntered() {
+        isMouseOverStatusButton = true
+        mouseOutsideSince = nil
+        guard settings.hoverToOpen, !isContextMenuOpen, !suppressHoverUntilExit, !popover.isShown else {
+            return
+        }
+        cancelPendingHoverOpen()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self,
+                  self.settings.hoverToOpen,
+                  !self.isContextMenuOpen,
+                  !self.suppressHoverUntilExit,
+                  !self.popover.isShown else { return }
+            let loc = NSEvent.mouseLocation
+            if let rect = self.statusButtonScreenRect(), rect.insetBy(dx: -4, dy: -4).contains(loc) {
+                self.openPopover(byHover: true)
+            }
+        }
+        hoverOpenWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: work)
+    }
+
+    private func handleStatusButtonMouseExited() {
+        isMouseOverStatusButton = false
+        suppressHoverUntilExit = false
+        cancelPendingHoverOpen()
+    }
+
+    private func cancelPendingHoverOpen() {
+        hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
+    }
+
+    private func statusButtonScreenRect() -> NSRect? {
+        guard let button = statusItem?.button, let btnWin = button.window else { return nil }
+        return btnWin.convertToScreen(button.convert(button.bounds, to: nil))
+    }
+
+    private func startHoverWatchTimer() {
+        stopHoverWatchTimer()
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            self?.checkHoverClose()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        hoverWatchTimer = timer
+    }
+
+    private func stopHoverWatchTimer() {
+        hoverWatchTimer?.invalidate()
+        hoverWatchTimer = nil
+        mouseOutsideSince = nil
+    }
+
+    private func checkHoverClose() {
+        guard popover.isShown else {
+            stopHoverWatchTimer()
+            return
+        }
+        // Pinned ("长盯住") or non-hover-opened or context-menu open -> never hover-close
+        guard settings.hoverToOpen, hoverAutoCloseArmed, !settings.pinPopover, !isContextMenuOpen else {
+            mouseOutsideSince = nil
+            return
+        }
+
+        let loc = NSEvent.mouseLocation
+        if isPointInHoverSafeZone(loc) {
+            mouseOutsideSince = nil
+            return
+        }
+
+        let now = Date().timeIntervalSinceReferenceDate
+        if let since = mouseOutsideSince {
+            if now - since >= 0.28 {
+                popover.performClose(nil)
+            }
+        } else {
+            mouseOutsideSince = now
+        }
+    }
+
+    private func isPointInHoverSafeZone(_ loc: NSPoint) -> Bool {
+        let btnRect = statusButtonScreenRect()
+        if let btnRect, btnRect.insetBy(dx: -6, dy: -6).contains(loc) {
+            return true
+        }
+
+        var popoverWindowFrame: NSRect?
+        for win in NSApp.windows where win.isVisible && win !== statusItem?.button?.window && win !== settingsWindow {
+            let expanded = win.frame.insetBy(dx: -8, dy: -8)
+            if expanded.contains(loc) {
+                return true
+            }
+            if win === popover.contentViewController?.view.window {
+                popoverWindowFrame = win.frame
+            }
+        }
+
+        // Bridge corridor between status bar button and popover top edge so diagonal cursor travel stays open
+        if let btnRect, let popFrame = popoverWindowFrame {
+            let bridgeMinX = min(btnRect.minX, popFrame.minX) - 6
+            let bridgeMaxX = max(btnRect.maxX, popFrame.maxX) + 6
+            let bridgeMinY = min(btnRect.minY, popFrame.maxY) - 6
+            let bridgeMaxY = max(btnRect.maxY, popFrame.maxY) + 4
+            let bridge = NSRect(
+                x: bridgeMinX,
+                y: bridgeMinY,
+                width: max(0, bridgeMaxX - bridgeMinX),
+                height: max(0, bridgeMaxY - bridgeMinY)
+            )
+            if bridge.contains(loc) {
+                return true
+            }
+        }
+        return false
     }
 
     private func startOutsideClickMonitor() {
@@ -228,10 +465,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidShow(_ notification: Notification) {
         startOutsideClickMonitor()
+        startHoverWatchTimer()
     }
 
     func popoverDidClose(_ notification: Notification) {
         stopOutsideClickMonitor()
+        stopHoverWatchTimer()
+        hoverAutoCloseArmed = false
     }
 
     func applicationDidResignActive(_ notification: Notification) {
@@ -246,9 +486,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func showContextMenu() {
+        isContextMenuOpen = true
+        cancelPendingHoverOpen()
         let menu = NSMenu()
         menu.addItem(withTitle: "打开万年历 (⇧⌘P)", action: #selector(menuTogglePopover), keyEquivalent: "")
         menu.addItem(withTitle: "返回今天", action: #selector(menuJumpToday), keyEquivalent: "")
+        menu.addItem(withTitle: settings.pinPopover ? "取消固定弹窗" : "固定弹窗（长盯不关闭）", action: #selector(menuTogglePin), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "偏好设置...", action: #selector(menuOpenSettings), keyEquivalent: ",")
         menu.addItem(NSMenuItem.separator())
@@ -260,9 +503,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
         statusItem.menu = nil
+        isContextMenuOpen = false
     }
 
     @objc private func menuTogglePopover() { togglePopover() }
+
+    @objc private func menuTogglePin() {
+        settings.pinPopover.toggle()
+        syncPopoverBehavior()
+        if settings.pinPopover && !popover.isShown {
+            openPopover(byHover: false)
+        }
+    }
 
     @objc private func menuJumpToday() {
         NotificationCenter.default.post(name: .qingCalendarJumpToToday, object: nil)
@@ -333,6 +585,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        cancelPendingHoverOpen()
+        stopHoverWatchTimer()
+        stopGlobalMouseMoveMonitor()
         stopOutsideClickMonitor()
         if let ref = hotKeyRef { UnregisterEventHotKey(ref) }
         if let h = hotKeyHandlerRef { RemoveEventHandler(h) }

@@ -631,6 +631,7 @@ struct CalendarPopoverView: View {
                     Button(action: {
                         settings.pinPopover.toggle()
                         onTogglePin()
+                        showToast(settings.pinPopover ? "已固定弹窗，鼠标移出不关闭" : "已取消固定")
                     }) {
                         Image(systemName: settings.pinPopover ? "pin.fill" : "pin")
                             .font(.system(size: 10, weight: .semibold))
@@ -641,7 +642,7 @@ struct CalendarPopoverView: View {
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .help(settings.pinPopover ? "已固定弹窗（点击取消）" : "固定弹窗不自动收起")
+                    .help(settings.pinPopover ? "已固定弹窗，鼠标移出不关闭（点击取消）" : "固定弹窗（长盯不关闭）")
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 12)

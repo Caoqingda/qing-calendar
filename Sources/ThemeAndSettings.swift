@@ -124,6 +124,9 @@ final class AppSettings: ObservableObject {
     @Published var pinPopover: Bool {
         didSet { defaults.set(pinPopover, forKey: "pinPopover") }
     }
+    @Published var hoverToOpen: Bool {
+        didSet { defaults.set(hoverToOpen, forKey: "hoverToOpen") }
+    }
     @Published var launchAtLogin: Bool {
         didSet {
             defaults.set(launchAtLogin, forKey: "launchAtLogin")
@@ -156,6 +159,7 @@ final class AppSettings: ObservableObject {
         let savedCity = defaults.string(forKey: "weatherCity")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.weatherCity = savedCity.isEmpty ? "北京" : savedCity
         self.pinPopover = defaults.object(forKey: "pinPopover") as? Bool ?? false
+        self.hoverToOpen = defaults.object(forKey: "hoverToOpen") as? Bool ?? true
         if defaults.object(forKey: "launchAtLogin") == nil {
             Self.applyLaunchAtLogin(enabled: true)
             defaults.set(true, forKey: "launchAtLogin")

@@ -119,6 +119,9 @@ struct SettingsView: View {
                 }
             }
 
+            Toggle("鼠标滑过状态栏自动弹出，移出自动关闭（点右上角 📌 可固定长盯）", isOn: $settings.hoverToOpen)
+                .toggleStyle(.checkbox)
+
             Text("提示：把系统时钟设为「模拟圆钟」后，按住 ⌘ 键将本应用拖到最右侧，即可实现“点击右上角时间直接弹万年历”。")
                 .font(.system(size: 11))
                 .foregroundColor(.secondary)
